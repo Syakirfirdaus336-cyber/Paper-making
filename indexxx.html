@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PaperSim — Papermaking Simulator</title>
+<style>
+/* ===== 1. THEME ===== */
+:root{--bg:#000;--panel:#12090b;--line:#4a141c;--red:#9b0f22;--hot:#ff3b4e;--text:#f3eeea;--mute:#b9a5a7}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,-apple-system,sans-serif}
+h1,h2,h3{font-family:"Avenir Next Condensed","Avenir Next",system-ui,sans-serif;margin:0 0 8px;line-height:1.2}
+h1{font-size:30px}h2{font-size:23px}h3{font-size:18px;color:var(--hot)}
+/* ===== 2. LAYOUT ===== */
+nav{position:fixed;inset:0 auto 0 0;width:200px;padding:20px 12px;background:var(--panel);border-right:2px solid var(--red)}
+nav b{display:block;font-size:26px;margin-bottom:20px}
+button{font:inherit;color:var(--text);background:#1d0b0f;border:1px solid var(--line);border-radius:4px;padding:9px 12px;cursor:pointer;transition:.2s}
+button:hover,button.on{background:var(--red);border-color:var(--hot)}
+:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+nav button{display:block;width:100%;text-align:left;margin-bottom:8px}
+main{margin-left:200px;padding:24px;max-width:1280px}
+.view{display:none;animation:in .3s}.view.on{display:block}
+@keyframes in{from{opacity:0}}
+.card{background:var(--panel);border:1px solid var(--line);border-top:3px solid var(--red);border-radius:6px;padding:18px;margin:16px 0;scroll-margin-top:80px}
+.bm{color:var(--mute);font-style:italic;margin-top:2px}
+.scroll{overflow-x:auto}
+/* ===== 3. SCHEMATIC ===== */
+svg{width:100%;display:block}
+#machine{min-width:760px}
+svg text{fill:var(--text);font-size:14px;text-anchor:middle}
+.part{cursor:pointer}
+.part .hit{fill:#12090b;stroke:var(--line);stroke-width:1.5;transition:.2s}
+.part:hover .hit,.part.on .hit{fill:#38080f;stroke:var(--hot);stroke-width:2.5}
+.eq{fill:none;stroke:#e7c9cc;stroke-width:2}
+.flow{fill:none;stroke:var(--hot);stroke-width:3;stroke-dasharray:9 6}
+.web{fill:none;stroke:#f2eee6;stroke-width:4}
+/* Phase 2: 2D animation (moved by JavaScript so it can pause) */
+#anim{pointer-events:none}
+.mark{fill:none;stroke:#9b0f22;stroke-width:2;stroke-dasharray:3 17}
+.wire{fill:none;stroke:#ff8b95;stroke-width:3;stroke-dasharray:6 6}
+.spoke{stroke:#ff3b4e;stroke-width:2}
+.drop{fill:#7cc7ff}
+.fibre{stroke:#e8c88f;stroke-width:2;stroke-linecap:round}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+/* ===== 4. CALCULATORS ===== */
+.ctl{display:grid;grid-template-columns:minmax(150px,1fr) 2fr 105px 55px;gap:10px;align-items:center;margin:8px 0}
+input[type=range]{width:100%;accent-color:var(--hot)}
+input[type=number]{width:100%;background:#000;color:var(--text);border:1px solid var(--line);border-radius:4px;padding:6px;font:inherit}
+input.bad{border-color:var(--hot);background:#3a0910}
+.err{color:#ff8b95;font-weight:600}
+.out{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:14px 0}
+.out div{background:#000;border-left:3px solid var(--hot);padding:8px 12px}
+.out strong{display:block;font-size:22px;font-variant-numeric:tabular-nums}
+details{margin-top:8px}summary{cursor:pointer;color:var(--hot)}
+.steps p{margin:6px 0;font-family:ui-monospace,Menlo,monospace;font-size:13px}
+table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid var(--line);padding:7px;text-align:left}
+/* Phase 2: 3D view */
+#stage{height:60vh;min-height:360px;background:radial-gradient(#2b1217,#000 75%);border:1px solid var(--line);border-radius:6px;touch-action:none;cursor:grab;overflow:hidden}
+#stage canvas{display:block}
+/* ===== 5. iPad AND SMALL SCREENS ===== */
+@media(max-width:900px){
+ nav{position:sticky;top:0;width:auto;display:flex;flex-wrap:wrap;gap:8px;padding:10px;z-index:5;border-right:0;border-bottom:2px solid var(--red)}
+ nav b{margin:0 8px 0 0}nav button{width:auto;margin:0}
+ main{margin:0;padding:14px}
+ .ctl{grid-template-columns:1fr 100px 50px}.ctl input[type=range]{grid-column:1/-1;order:4}
+}
+</style>
+</head>
+<body>
+<nav>
+ <b>PaperSim</b>
+ <button class="on" data-view="v-machine">Paper machine</button>
+ <button data-view="v-3d">3D machine</button>
+ <button data-view="v-calc">Calculators</button>
+ <button data-view="v-calc" data-go="graphCard">Graphs</button>
+ <button data-view="v-about">Assumptions</button>
+</nav>
+
+<main>
+<!-- ===== VERSION 1: PAPER MACHINE ===== -->
+<section id="v-machine" class="view on">
+ <h1>Interactive paper machine</h1>
+ <div>Select a section of the machine to study it.</div>
+ <div class="bm">Klik mana-mana bahagian mesin untuk belajar.</div>
+ <div class="chips" role="group" aria-label="Animation controls"><button id="play">Play</button><button id="pause">Pause</button><button id="restart">Reset animation</button><span id="animState" aria-live="polite"></span></div>
+ <div class="bm">Animasi ilustrasi sahaja (bukan mengikut skala). Blue: water. Tan: fibres. Speed follows the machine speed slider.</div>
+ <div class="card scroll"><svg id="machine" viewBox="0 0 1000 390" aria-label="Side-view schematic of a paper machine"></svg></div>
+ <div class="chips" id="chips"></div>
+ <article class="card" id="info" aria-live="polite"></article>
+</section>
+
+<!-- ===== PHASE 2: 3D MACHINE ===== -->
+<section id="v-3d" class="view">
+ <h1>3D paper machine</h1>
+ <div>Drag to rotate, scroll or pinch to zoom, and click a machine part.</div>
+ <div class="bm">Seret untuk memutar, tatal atau cubit untuk zum, klik bahagian mesin. Model ilustrasi, bukan mengikut skala.</div>
+ <div class="chips"><button id="play3">Play</button><button id="pause3">Pause</button><button id="home3">Reset view</button></div>
+ <div id="stage"></div>
+ <div class="chips" id="chips3"></div>
+ <article class="card" id="info3d" aria-live="polite">Select a machine part to read about it.</article>
+</section>
+
+<!-- ===== VERSION 2: SIMULATOR ===== -->
+<section id="v-calc" class="view">
+ <h1>Scientific simulator</h1>
+ <div>Educational estimates only, not predictions for a real mill.</div>
+ <div class="bm">Anggaran untuk pembelajaran sahaja, bukan ramalan proses industri sebenar.</div>
+ <p><button id="reset">Reset all values</button></p>
+ <p class="err" id="error" role="alert"></p>
+
+ <div class="card"><h2>1. Pulp consistency, pulp mass and water mass</h2>
+  <div class="bm">Konsistensi = peratus gentian kering dalam buburan.</div>
+  <div data-ctl="m,cb"></div><div class="out" id="o1"></div>
+  <details><summary>Step-by-step formulas</summary><div class="steps" id="s1x"></div></details></div>
+
+ <div class="card"><h2>2. Dry solids and moisture content (lab method)</h2>
+  <div class="bm">Timbang sampel basah, keringkan dalam oven (105 °C) hingga jisim tetap.</div>
+  <div data-ctl="wet,dry"></div><div class="out" id="o2"></div>
+  <details><summary>Step-by-step formulas</summary><div class="steps" id="s2x"></div></details></div>
+
+ <div class="card"><h2>3. Water removal through the machine</h2>
+  <div class="bm">Tetapkan kandungan pepejal kering pada setiap peringkat.</div>
+  <div data-ctl="c0,s1,s2,s3"></div><div class="out" id="o3"></div>
+  <details><summary>Step-by-step formulas</summary><div class="steps" id="s3x"></div></details></div>
+
+ <div class="card" id="graphCard"><h2>Dry solids and moisture graph</h2>
+  <div class="bm">Graf berubah apabila nilai dalam kad 3 diubah. White bars show dry solids; red bars show moisture.</div>
+  <div class="scroll"><svg id="graph" viewBox="0 0 700 300" style="min-width:560px"></svg></div></div>
+
+ <div class="card"><h2>4. Paper production rate</h2>
+  <div class="bm">Kadar pengeluaran daripada kelajuan, lebar dan gramaj (basis weight).</div>
+  <div data-ctl="v,w,g,eff"></div><div class="out" id="o4"></div>
+  <details><summary>Step-by-step formulas</summary><div class="steps" id="s4x"></div></details></div>
+
+ <div class="card"><h2>5. Pressing and drying efficiency</h2>
+  <div class="bm">Kecekapan penekanan (air disingkirkan) dan kecekapan haba pengeringan.</div>
+  <div data-ctl="q"></div><div class="out" id="o5"></div>
+  <details><summary>Step-by-step formulas</summary><div class="steps" id="s5x"></div></details></div>
+
+ <div class="card"><h2>6. Simplified mass balance</h2>
+  <div class="bm">Jisim masuk = jisim keluar (keadaan mantap).</div>
+  <div data-ctl="R,ct"></div><div class="out" id="o6"></div><div class="scroll" id="table"></div>
+  <details><summary>Step-by-step formulas</summary><div class="steps" id="s6x"></div></details></div>
+</section>
+
+<!-- ===== ASSUMPTIONS ===== -->
+<section id="v-about" class="view">
+ <h1>Assumptions and limits</h1>
+ <div class="card"><h3>Model assumptions</h3><ul>
+  <li>Steady state: nothing accumulates in the system.</li>
+  <li>Consistency, dry solids and moisture are on a wet (total mass) basis.</li>
+  <li>“Dry solids” includes fibres, fillers and additives as one material.</li>
+  <li>All lost white-water solids are recovered and returned; no broke or rejects.</li>
+  <li>The press removes liquid water only; dryers remove water as vapour only.</li>
+  <li>Production rate is reel mass including its moisture. Machine efficiency only affects daily output; flows are for running time.</li>
+  <li>Latent heat of water is fixed at 2.257 MJ/kg (100 °C, atmospheric pressure). Sensible heat is not counted in the useful heat.</li>
+  <li>The settings are independent: changing speed or basis weight does not change dryness, as it would on a real machine.</li>
+ </ul></div>
+ <div class="card"><h3>Educational calculation vs industrial prediction</h3>
+  <p>These formulas show mass and energy relationships. Real machines also depend on furnish, freeness, temperature, chemicals, felt condition, press load, steam pressure and air flow, so mill values must be measured.</p>
+  <p class="bm">Pengiraan ini untuk memahami konsep. Mesin sebenar memerlukan data kilang dan pengukuran.</p>
+  <p>Typical ranges used by the sliders are teaching values. Check them against your lecture notes before an examination.</p></div>
+</section>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+
+/* ===== A. SECTION NOTES: name, BM name, function, BM, principle, BM, parts, effect, BM, exam, BM ===== */
+const INFO = {
+stock:["Stock preparation","Penyediaan stok",
+"Turns pulp into a clean, uniform furnish with the right fibre properties.","Menyediakan buburan pulpa yang bersih dan seragam.",
+"Slushing, refining, cleaning and blending. Refining fibrillates fibres so they bond better.","Penapisan mekanikal (refining) menambah ikatan antara gentian.",
+["Hydrapulper","Refiner","Screens and cleaners","Blend and machine chests"],
+"More refining raises tensile strength and density but slows drainage and can lower tear strength.","Refining berlebihan melambatkan saliran.",
+"Know freeness (CSF / °SR), the effect of refining, and common additives: filler, sizing agent, starch, retention aid.","Fahami freeness dan kesan refining."],
+pump:["Fan pump","Pam kipas",
+"Mixes thick stock with white water and pumps the dilute stock to the headbox.","Mencampur stok pekat dengan air putih lalu mengepam ke headbox.",
+"A centrifugal pump adds energy while diluting stock from about 3–4% to about 0.2–1.5% consistency.","Pam empar mencairkan stok dan memberi tekanan.",
+["Centrifugal impeller","Basis weight valve","Variable speed motor","Pressure screen (downstream)"],
+"Pressure pulses cause basis weight variation along the machine direction.","Denyutan tekanan menyebabkan gramaj tidak sekata.",
+"The fan pump is the heart of the short circulation (short loop).","Pam kipas ialah jantung gelung pendek."],
+white:["White water system","Sistem air putih",
+"Collects water drained from the sheet and reuses it, recovering fibres and fillers.","Mengumpul dan mengitar semula air saliran.",
+"Short loop returns rich water to the fan pump; long loop sends surplus water to save-all and stock preparation.","Gelung pendek dan gelung panjang.",
+["Wire pit / silo","Save-all","White water tank","Deaeration"],
+"Saves water, fibre and heat. Build-up of fines and dissolved matter can cause foam, slime and deposits.","Menjimatkan air dan gentian, tetapi bahan terlarut boleh terkumpul.",
+"Retention (%) = solids retained in sheet ÷ solids supplied by headbox × 100. Distinguish first-pass and overall retention.","Bezakan retensi laluan pertama dan keseluruhan."],
+head:["Headbox","Kotak kepala",
+"Spreads dilute stock evenly across the machine width as a thin jet.","Mengagihkan stok secara sekata ke atas wire.",
+"Pressure becomes velocity (ideal jet speed v = √(2gh)). Turbulence breaks up fibre flocs.","Tekanan ditukar kepada halaju jet; gelora memecahkan gumpalan.",
+["Distributor","Turbulence generator","Slice lip","Pressure control"],
+"Controls formation, basis weight profile and fibre orientation.","Menentukan formasi dan orientasi gentian.",
+"Jet-to-wire ratio = jet speed ÷ wire speed. It affects MD/CD strength.","Nisbah jet-wire mempengaruhi kekuatan arah MD/CD."],
+form:["Forming section","Bahagian pembentukan",
+"Forms the wet web by draining water through a moving fabric.","Membentuk lembaran basah melalui saliran.",
+"Gravity and pulsed drainage first, then vacuum. The sheet leaves at about 15–25% dry solids.","Saliran graviti diikuti vakum.",
+["Forming wire","Breast roll","Foils","Suction boxes","Couch roll"],
+"Sets formation and two-sidedness. Most of the water by mass is removed here.","Sebahagian besar air disingkirkan di sini.",
+"Compare Fourdrinier (one-sided drainage) with twin-wire or gap formers (two-sided).","Bandingkan Fourdrinier dan twin-wire."],
+press:["Pressing section","Bahagian penekanan",
+"Squeezes water from the web and consolidates fibres.","Memerah air secara mekanikal.",
+"The web passes through nips with felts that carry water away. Exit dryness is often about 40–55%.","Lembaran melalui nip bersama felt.",
+["Press rolls","Press felts","Shoe press","Vacuum uhle box"],
+"Raises density and strength, reduces bulk and lowers dryer steam demand. Too much load can crush the sheet.","Meningkatkan kekuatan tetapi mengurangkan bulk.",
+"Rule of thumb: 1 more percentage point of press dryness cuts dryer evaporation by about 4%.","1% tambahan kekeringan press mengurangkan sekitar 4% beban pengering."],
+dry:["Drying section","Bahagian pengeringan",
+"Evaporates the remaining water to reach about 90–97% dry solids.","Menyejat baki air.",
+"Steam condenses inside hot cylinders; heat moves into the web and vapour is carried away by air.","Pemindahan haba dan jisim daripada silinder berstim.",
+["Steam cylinders","Dryer fabrics","Condensate siphons","Ventilation hood"],
+"Affects curl, shrinkage and strength. It is usually the most energy-intensive section.","Bahagian yang paling banyak menggunakan tenaga.",
+"Explain constant-rate and falling-rate drying, and why mechanical water removal is cheaper than evaporation.","Terangkan kadar pengeringan malar dan menurun."],
+reel:["Reeling section","Bahagian penggulungan",
+"Winds the dry paper into a large parent (jumbo) reel.","Menggulung kertas menjadi gulungan besar.",
+"A driven drum winds the sheet at controlled tension and nip load.","Ketegangan dan beban nip dikawal.",
+["Pope reel drum","Reel spool","Tension control","Quality scanner (before reel)"],
+"Poor winding causes wrinkles, bursts and telescoped rolls. Moisture and caliper must be even.","Penggulungan lemah menyebabkan kedutan.",
+"The parent reel goes to a winder to be slit into customer rolls. Calendering, if fitted, comes before reeling.","Gulungan induk dipotong di winder."]};
+
+/* ===== B. DRAW THE SCHEMATIC ===== */
+const circles = (list,r) => list.map(([x,y]) => `<circle class="eq" cx="${x}" cy="${y}" r="${r}"/>`).join("");
+const part = (id,x,y,w,h,label,art) => `<g class="part" data-id="${id}" tabindex="0" role="button" aria-label="${INFO[id][0]}"><rect class="hit" x="${x}" y="${y}" width="${w}" height="${h}" rx="6"/>${art}<text x="${x+w/2}" y="${y+h-12}">${label}</text></g>`;
+$("machine").innerHTML =
+ part("stock",10,70,120,170,"Stock prep",'<path class="eq" d="M35 100v75q35 20 70 0v-75z M70 90v65 M52 155h36"/>') +
+ part("pump",145,100,90,140,"Fan pump",circles([[190,160]],28)+'<path class="eq" d="M180 145l28 15-28 15z"/>') +
+ part("head",250,100,90,140,"Headbox",'<path class="eq" d="M265 130h40l22 35v10h-62z"/>') +
+ part("form",355,100,185,140,"Forming",circles([[378,185],[515,185]],14)+'<path class="eq" d="M378 171h137 M378 199h137 M410 172l8 16h-16z M455 172l8 16h-16z"/>') +
+ part("press",555,100,110,140,"Pressing",circles([[610,148],[610,192]],22)) +
+ part("dry",680,100,180,140,"Drying",circles([[710,150],[750,190],[790,150],[830,190]],19)) +
+ part("reel",875,100,115,140,"Reeling",circles([[932,165]],40)+circles([[932,165]],7)) +
+ part("white",250,290,290,85,"White water system",'<path class="eq" d="M280 305v35h230v-35 M290 320q15-8 30 0t30 0t30 0t30 0t30 0t30 0t30 0"/>') +
+ '<path class="flow" d="M130 160h32 M218 160h47 M400 240v50 M250 330H190V188"/><path class="web" d="M327 170H610L710 169L750 171L790 169L830 171L892 165"/>' +
+ '<text x="140" y="340">Recycled water</text><text x="475" y="270">Drainage</text><text x="500" y="40">Paper travels left to right (machine direction)</text>';
+
+function show(id){
+ const [name,bmName,fn,fnB,pr,prB,parts,ef,efB,ex,exB] = INFO[id];
+ const block = (title,en,bm) => `<h3>${title}</h3><div>${en}</div>${bm ? `<div class="bm">${bm}</div>` : ""}`;
+ $("info").innerHTML = `<h2>${name} <span class="bm">(${bmName})</span></h2>` +
+  block("Machine function",fn,fnB) + block("Operating principle",pr,prB) +
+  block("Main components",`<ul>${parts.map(p=>`<li>${p}</li>`).join("")}</ul>`) +
+  block("Effect on paper production",ef,efB) + block("Important for university exams",ex,exB);
+ document.querySelectorAll("[data-id]").forEach(e => e.classList.toggle("on", e.dataset.id===id));
+}
+$("chips").innerHTML = Object.keys(INFO).map(k=>`<button data-id="${k}">${INFO[k][0]}</button>`).join("");
+document.querySelectorAll("[data-id]").forEach(e=>{
+ e.addEventListener("click",()=>show(e.dataset.id));
+ if(e.tagName!=="BUTTON") e.addEventListener("keydown",k=>{ if(k.key==="Enter"||k.key===" "){k.preventDefault();show(e.dataset.id);} });
+});
+show("stock");
+
+/* ===== C. SLIDERS: [label, unit, min, max, step, default] ===== */
+const P = {
+ m:["Dry fibre mass / Gentian kering","kg",1,1000,1,100],
+ cb:["Pulp consistency / Konsistensi","%",0.1,15,0.1,4],
+ wet:["Wet sample mass / Jisim basah","g",1,1000,0.1,50],
+ dry:["Oven-dry mass / Jisim kering","g",0.1,1000,0.1,20],
+ c0:["Headbox consistency","%",0.2,1.5,0.05,0.8],
+ s1:["Dry solids after forming","%",12,25,0.5,20],
+ s2:["Dry solids after pressing","%",30,55,0.5,45],
+ s3:["Dry solids at dryer exit and reel","%",88,97,0.5,93],
+ v:["Machine speed / Kelajuan","m/min",100,2000,10,900],
+ w:["Sheet width / Lebar","m",1,11,0.1,6],
+ g:["Basis weight / Gramaj","g/m²",15,400,1,80],
+ eff:["Machine efficiency","%",50,100,1,90],
+ q:["Heat supplied per kg water evaporated","MJ/kg",2.6,5,0.05,3.2],
+ R:["Retention in forming","%",50,100,1,80],
+ ct:["Thick stock consistency","%",2.5,5,0.1,3.5]};
+
+document.querySelectorAll("[data-ctl]").forEach(box=>{
+ box.innerHTML = box.dataset.ctl.split(",").map(k=>{
+  const [label,unit,min,max,step,def] = P[k], a = `min="${min}" max="${max}" step="${step}" value="${def}" aria-label="${label}"`;
+  return `<div class="ctl"><span>${label}</span><input type="range" id="r_${k}" ${a}><input type="number" id="n_${k}" ${a}><span>${unit}</span></div>`;
+ }).join("");
+});
+Object.keys(P).forEach(k=>{
+ $("r_"+k).addEventListener("input",()=>{ $("n_"+k).value=$("r_"+k).value; update(); });
+ $("n_"+k).addEventListener("input",()=>{ $("r_"+k).value=$("n_"+k).value; update(); });
+});
+
+/* ===== D. CALCULATIONS ===== */
+const f = (x,d=2) => x.toLocaleString("en-MY",{minimumFractionDigits:d,maximumFractionDigits:d});
+const out = (id,list) => $(id).innerHTML = list.map(([label,val,unit])=>`<div>${label}<strong>${val}</strong>${unit}</div>`).join("");
+const steps = (id,list) => $(id).innerHTML = list.map(s=>`<p>${s}</p>`).join("");
+
+function readInputs(){
+ const x = {}, errors = [];
+ for(const k in P){
+  const [label,unit,min,max] = P[k], el = $("n_"+k), val = el.value.trim()==="" ? NaN : Number(el.value);
+  const ok = Number.isFinite(val) && val>=min && val<=max;
+  el.classList.toggle("bad",!ok);
+  if(!ok) errors.push(`${label}: enter ${min} to ${max} ${unit}.`);
+  x[k]=val;
+ }
+ if(!errors.length && x.dry>x.wet){ errors.push("Oven-dry mass cannot be more than wet sample mass."); $("n_dry").classList.add("bad"); }
+ $("error").textContent = errors.length ? errors.join(" ") + " Results are paused until this is fixed." : "";
+ return errors.length ? null : x;
+}
+
+function update(){
+ const x = readInputs();
+ $("v-calc").querySelectorAll(".out,.steps,#table,#graph").forEach(e=>e.style.opacity = x ? 1 : .25);
+ if(!x) return;
+ const {m,cb,wet,dry,c0,s1,s2,s3,v,w,g,eff,q,R,ct} = x;
+
+ /* 1. consistency */
+ const total=m/(cb/100), water=total-m;
+ out("o1",[["Total pulp slurry",f(total,1),"kg"],["Water mass",f(water,1),"kg ≈ litres"]]);
+ steps("s1x",["Consistency C (%) = dry fibre mass ÷ total slurry mass × 100",`Total = ${m} ÷ (${cb} ÷ 100) = ${f(total,1)} kg`,`Water = ${f(total,1)} − ${m} = ${f(water,1)} kg`]);
+
+ /* 2. lab dry solids */
+ const DS=dry/wet*100;
+ out("o2",[["Dry solids",f(DS),"%"],["Moisture content",f(100-DS),"% (wet basis)"]]);
+ steps("s2x",[`Dry solids = oven-dry ÷ wet × 100 = ${dry} ÷ ${wet} × 100 = ${f(DS)}%`,`Moisture = 100 − ${f(DS)} = ${f(100-DS)}%`]);
+
+ /* 3. water per kg of dry solids */
+ const stages=[["Headbox",c0],["Forming",s1],["Pressing",s2],["Drying",s3],["Reel",s3]];
+ const W=s=>(100-s)/s, Wh=W(c0), W1=W(s1), W2=W(s2), W3=W(s3);
+ out("o3",[["Removed in forming",f(Wh-W1),"kg water/kg dry"],["Removed in pressing",f(W1-W2),"kg water/kg dry"],["Removed in drying",f(W2-W3),"kg water/kg dry"],["Share removed by forming",f((Wh-W1)/(Wh-W3)*100),"% of total removed"]]);
+ steps("s3x",["Water per kg dry solids W = (100 − dry solids%) ÷ dry solids%",...[["Headbox",c0,Wh],["After forming",s1,W1],["After pressing",s2,W2],["After drying",s3,W3]].map(([n,s,val])=>`${n}: (100 − ${s}) ÷ ${s} = ${f(val,3)} kg/kg`),"Water removed in a section = W entering − W leaving"]);
+ drawGraph(stages);
+
+ /* 4. production */
+ const paper=v*w*g*60/1e6, solids=paper*s3/100, daily=paper*24*eff/100;
+ out("o4",[["Paper at reel",f(paper),"t/h"],["Dry solids",f(solids),"t/h"],["Daily output",f(daily,1),"t/day"]]);
+ steps("s4x",[`Rate = speed × width × basis weight × 60 ÷ 1,000,000`,`= ${v} × ${w} × ${g} × 60 ÷ 1,000,000 = ${f(paper)} t/h`,`Dry solids = ${f(paper)} × ${s3}% = ${f(solids)} t/h`,`Daily = ${f(paper)} × 24 h × ${eff}% = ${f(daily,1)} t/day`]);
+
+ /* 5. efficiencies */
+ const pe=(W1-W2)/W1*100, de=2.257/q*100, evap=solids*(W2-W3), heat=evap*q;
+ out("o5",[["Pressing efficiency",f(pe),"% of incoming water removed"],["Drying thermal efficiency",f(de),"%"],["Evaporation rate",f(evap),"t water/h"],["Heat supplied",f(heat,1),"GJ/h"]]);
+ steps("s5x",[`Press efficiency = (W in − W out) ÷ W in × 100 = (${f(W1,3)} − ${f(W2,3)}) ÷ ${f(W1,3)} × 100 = ${f(pe)}%`,`Drying efficiency = latent heat ÷ heat supplied × 100 = 2.257 ÷ ${q} × 100 = ${f(de)}%`,`Evaporation = dry solids rate × (W2 − W3) = ${f(evap)} t/h`,`Heat = ${f(evap)} t/h × ${q} MJ/kg = ${f(heat,1)} GJ/h`]);
+
+ /* 6. mass balance (t/h) */
+ const feedS=solids/(R/100), F=feedS/(c0/100), sheet1=solids/(s1/100), sheet2=solids/(s2/100);
+ const WW=F-sheet1, press=sheet1-sheet2, thick=solids/(ct/100), recycle=F-thick, surplus=WW-recycle;
+ out("o6",[["Headbox flow",f(F,0),"t/h"],["Thick stock to fan pump",f(thick,0),"t/h"],["White water to fan pump",f(recycle,0),"t/h"],["Surplus to save-all",f(surplus,0),"t/h"]]);
+ const rows=[["White water drained",WW],["Press water",press],["Evaporated water",evap],["Paper at reel",paper]];
+ const outSum=rows.reduce((a,r)=>a+r[1],0);
+ $("table").innerHTML=`<table><tr><th>Stream (boundary: headbox to reel)</th><th>t/h</th></tr><tr><td>IN: headbox slurry</td><td>${f(F,1)}</td></tr>${rows.map(r=>`<tr><td>OUT: ${r[0]}</td><td>${f(r[1],1)}</td></tr>`).join("")}<tr><th>Total out</th><th>${f(outSum,1)}</th></tr><tr><td>Balance error (in − out)</td><td>${f(Math.abs(F-outSum),1)}</td></tr></table>`;
+ steps("s6x",[`Headbox solids = sheet solids ÷ retention = ${f(solids)} ÷ ${R}% = ${f(feedS)} t/h`,`Headbox flow = ${f(feedS)} ÷ ${c0}% = ${f(F,0)} t/h`,`Sheet after forming = ${f(solids)} ÷ ${s1}% = ${f(sheet1,1)} t/h`,`White water = headbox flow − formed sheet = ${f(WW,0)} t/h`,`Press water = ${f(sheet1,1)} − ${f(sheet2,1)} = ${f(press,1)} t/h`,`Thick stock = ${f(solids)} ÷ ${ct}% = ${f(thick,0)} t/h`,`White water recycled = headbox flow − thick stock = ${f(recycle,0)} t/h`]);
+}
+
+/* ===== E. GRAPH ===== */
+function drawGraph(stages){
+ let s="";
+ for(let t=0;t<=100;t+=25){ const y=240-t*2; s+=`<line x1="50" x2="690" y1="${y}" y2="${y}" stroke="#4a141c"/><text x="28" y="${y+5}">${t}%</text>`; }
+ stages.forEach(([name,ds],i)=>{
+  const x=75+i*125;
+  [[ds,"#f2eee6",x],[100-ds,"#c4152d",x+42]].forEach(([val,color,bx])=>{
+   s+=`<rect x="${bx}" y="${240-val*2}" width="38" height="${val*2}" fill="${color}"><title>${name}: ${f(val)}%</title></rect><text x="${bx+19}" y="${233-val*2}">${f(val,1)}</text>`;
+  });
+  s+=`<text x="${x+40}" y="263">${name}</text>`;
+ });
+ $("graph").innerHTML=s+'<text x="260" y="292">□ Dry solids (%)</text><text x="460" y="292" style="fill:#ff3b4e">■ Moisture (%)</text>';
+}
+
+/* ===== F. NAVIGATION AND RESET ===== */
+const navButtons=document.querySelectorAll("nav button");
+navButtons.forEach(b=>b.addEventListener("click",()=>{
+ navButtons.forEach(o=>o.classList.toggle("on",o===b));
+ document.querySelectorAll(".view").forEach(s=>s.classList.toggle("on",s.id===b.dataset.view));
+ if(b.dataset.go) $(b.dataset.go).scrollIntoView(); else window.scrollTo(0,0);
+}));
+$("reset").addEventListener("click",()=>{
+ for(const k in P){ $("r_"+k).value=$("n_"+k).value=P[k][5]; }
+ update();
+});
+update();
+
+/* ===== G. PHASE 2: ANIMATED 2D MACHINE (illustrative, not to scale) ===== */
+const svg=$("machine");
+const make=(tag,attrs,parent)=>{ const el=document.createElementNS("http://www.w3.org/2000/svg",tag); for(const k in attrs) el.setAttribute(k,attrs[k]); parent.appendChild(el); return el; };
+const layer=make("g",{id:"anim","aria-hidden":"true"},svg);
+/* moving paper sheet and forming wire */
+const marks=make("path",{class:"mark",d:svg.querySelector(".web").getAttribute("d")},layer);
+const wire=make("path",{class:"wire",d:"M378 171H515A14 14 0 0 1 515 199H378A14 14 0 0 1 378 171Z"},layer);
+/* rollers: [x, y, radius, direction] (+1 = clockwise) */
+const rollers=[[378,185,14,1],[515,185,14,1],[610,148,22,-1],[610,192,22,1],[710,150,19,-1],[750,190,19,1],[790,150,19,-1],[830,190,19,1],[932,165,40,1]].map(([x,y,r,dir])=>{
+ const g=make("g",{},layer);
+ [[r,0],[0,r]].forEach(([dx,dy])=>make("line",{class:"spoke",x1:x-dx,y1:y-dy,x2:x+dx,y2:y+dy},g));
+ return {g,x,y,r,dir};
+});
+/* water: [x, start y, fall distance, phase]. More drops at the start of the wire */
+const drops=[[388,202,88,0],[397,202,88,.5],[407,202,88,.25],[420,202,88,.75],[434,202,88,.1],[452,202,88,.6],[475,202,88,.35],[500,202,88,.85],[604,215,35,.2],[616,215,35,.7]].map(([x,y,fall,ph])=>({el:make("circle",{class:"drop",r:3},layer),x,y,fall,ph}));
+/* fibres follow [x,y] points: stock to headbox, sheet on wire, and fines returning with white water */
+const routes=[{pts:[[75,150],[130,160],[190,160],[218,160],[270,152],[325,170]],n:12,rate:.12,spin:1},
+ {pts:[[335,170],[540,170]],n:9,rate:.3,spin:0},
+ {pts:[[280,330],[190,330],[190,190]],n:4,rate:.15,spin:1}];
+const fibres=routes.flatMap(route=>Array.from({length:route.n},(_,i)=>({el:make("line",{class:"fibre"},layer),route,ph:i/route.n,id:i})));
+function along(pts,u){
+ const len=pts.slice(1).map((p,i)=>Math.hypot(p[0]-pts[i][0],p[1]-pts[i][1]));
+ let d=u*len.reduce((a,b)=>a+b,0), i=0;
+ while(i<len.length-1 && d>len[i]) d-=len[i++];
+ const k=d/len[i];
+ return [pts[i][0]+(pts[i+1][0]-pts[i][0])*k, pts[i][1]+(pts[i+1][1]-pts[i][1])*k];
+}
+function draw(t){
+ const move=-(t*40);
+ marks.style.strokeDashoffset=wire.style.strokeDashoffset=move;
+ svg.querySelector(".flow").style.strokeDashoffset=move;
+ rollers.forEach(o=>o.g.setAttribute("transform",`rotate(${(o.dir*t*40*180/Math.PI/o.r)%360} ${o.x} ${o.y})`));
+ drops.forEach(o=>{ const u=(t*.9+o.ph)%1; o.el.setAttribute("cx",o.x); o.el.setAttribute("cy",o.y+o.fall*u*u); o.el.setAttribute("opacity",1-u*.6); });
+ fibres.forEach(o=>{
+  const u=(o.ph+t*o.route.rate)%1, [x,y]=along(o.route.pts,u), a=o.route.spin ? o.id*2+t*2 : 0, j=o.route.spin ? Math.sin(o.id*5+t*3)*4 : (o.id%3-1);
+  o.el.setAttribute("x1",x-5*Math.cos(a)); o.el.setAttribute("y1",y+j-5*Math.sin(a));
+  o.el.setAttribute("x2",x+5*Math.cos(a)); o.el.setAttribute("y2",y+j+5*Math.sin(a));
+ });
+}
+let time=0, last=null, playing=!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+function setPlaying(on){
+ playing=on;
+ $("play").classList.toggle("on",on); $("pause").classList.toggle("on",!on);
+ $("animState").textContent=on ? "Running" : "Paused";
+}
+function frame(now){
+ if(last!==null && playing){
+  const speed=Number($("n_v").value), factor=speed>=100 && speed<=2000 ? speed/900 : 1;
+  time+=Math.min((now-last)/1000,.05)*factor;
+  draw(time);
+ }
+ last=now;
+ requestAnimationFrame(frame);
+}
+$("play").addEventListener("click",()=>setPlaying(true));
+$("pause").addEventListener("click",()=>setPlaying(false));
+$("restart").addEventListener("click",()=>{ time=0; draw(0); });
+setPlaying(playing); draw(0); requestAnimationFrame(frame);
+</script>
+
+<script src="three.min.js"></script>
+<script>
+"use strict";
+/* ===== H. PHASE 2: 3D MACHINE (separate script, so a 3D problem cannot break the rest) ===== */
+(function(){
+const stage=$("stage"); let ready=false, chosen=null;
+const parts={}, rolls=[], drops=[], fibres=[];
+$("chips3").innerHTML=Object.keys(INFO).map(k=>`<button data-id3="${k}">${INFO[k][0]}</button>`).join("");
+function select(id){
+ chosen=id; show(id); $("info3d").innerHTML=$("info").innerHTML;
+ document.querySelectorAll("[data-id3]").forEach(b=>b.classList.toggle("on",b.dataset.id3===id));
+ for(const k in parts) parts[k].traverse(o=>{ if(o.isMesh) o.material.emissive.setHex(k===id?0xaa1028:0); });
+}
+document.querySelectorAll("[data-id3]").forEach(b=>b.addEventListener("click",()=>select(b.dataset.id3)));
+$("play3").addEventListener("click",()=>setPlaying(true));
+$("pause3").addEventListener("click",()=>setPlaying(false));
+
+function init(){
+ if(!window.THREE){ stage.textContent="3D needs three.min.js in the same folder as index.html."; return; }
+ const T=THREE; let renderer;
+ try{ renderer=new T.WebGLRenderer({antialias:true,alpha:true}); }
+ catch(e){ stage.textContent="This browser could not start 3D graphics (WebGL)."; return; }
+ ready=true; renderer.setPixelRatio(Math.min(devicePixelRatio,2)); stage.appendChild(renderer.domElement);
+ const scene=new T.Scene(), cam=new T.PerspectiveCamera(40,1,.1,200);
+ scene.add(new T.HemisphereLight(0xffffff,0x33080d,1));
+ const sun=new T.DirectionalLight(0xffffff,.7); sun.position.set(5,12,9); scene.add(sun);
+ const grid=new T.GridHelper(32,32,0x9b0f22,0x2a0c11); grid.position.y=-.9; scene.add(grid);
+
+ const mesh=(geo,color,parent,x,y,z=0,extra={})=>{ const m=new T.Mesh(geo,new T.MeshStandardMaterial({color,metalness:.35,roughness:.45,...extra})); m.position.set(x,y,z); parent.add(m); return m; };
+ const box=(w,h,d)=>new T.BoxGeometry(w,h,d), cyl=(r,h)=>new T.CylinderGeometry(r,r,h,32);
+ const label=(text,x,y)=>{ const c=document.createElement("canvas"); c.width=512; c.height=64; const g=c.getContext("2d");
+  g.font="600 40px system-ui"; g.textAlign="center"; g.fillStyle="#fff"; g.fillText(text,256,46);
+  const sp=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(c)})); sp.position.set(x,y,0); sp.material.depthTest=false; sp.scale.set(5.4,.68,1); scene.add(sp); };
+ const group=(id,x,y)=>{ const g=new T.Group(); g.userData.id=id; scene.add(g); parts[id]=g; label(INFO[id][0],x,y); return g; };
+ const roll=(g,x,y,r,dir)=>{ const o=new T.Group(); o.position.set(x,y,0); g.add(o);
+  mesh(cyl(r,3),0x8d8589,o,0,0).rotation.x=Math.PI/2;
+  [1.52,-1.52].forEach(z=>{ mesh(box(r*1.7,.08,.04),0xff3b4e,o,0,0,z); mesh(box(.08,r*1.7,.04),0xff3b4e,o,0,0,z); });
+  rolls.push({o,r,dir}); };
+
+ let g=group("stock",-13,4.2); mesh(cyl(1.3,2.6),0x6d2a33,g,-13,1.2);
+ g=group("pump",-10,3.1); mesh(cyl(.75,.9),0xb0202f,g,-10,1).rotation.x=Math.PI/2; mesh(box(1.3,.5,1.3),0x444044,g,-10,0);
+ g=group("head",-7.4,4); mesh(box(1.6,1.6,3.2),0x9b0f22,g,-7.6,2.5); mesh(box(.9,.25,3.1),0xd8d0d2,g,-6.5,2.15);
+ g=group("form",-3.5,3.6); roll(g,-5.8,1.55,.45,1); roll(g,-1.2,1.55,.45,1);
+ [-4.8,-3.8,-2.8,-2].forEach(x=>mesh(box(.35,.4,3),0x55474b,g,x,1.55));
+ g=group("press",1,4.3); roll(g,1,2.75,.75,-1); roll(g,1,1.25,.75,1);
+ g=group("dry",5.5,4.6); [3.2,4.7,6.2,7.7].forEach((x,i)=>roll(g,x,i%2?1.1:2.9,.9,i%2?1:-1));
+ g=group("reel",10.8,4.2); roll(g,10.6,2,1.1,1);
+ g=group("white",-3.5,-1.3); mesh(box(5.4,.7,3.2),0x1d5f8f,g,-3.5,-.4,0,{transparent:true,opacity:.75});
+
+ /* pipes */
+ const pipe=(a,b,color)=>{ const A=new T.Vector3(...a), B=new T.Vector3(...b), v=B.clone().sub(A);
+  const m=mesh(cyl(.13,v.length()),color,scene,0,0); m.position.copy(A).add(B).multiplyScalar(.5); m.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),v.normalize()); };
+ pipe([-11.8,1,0],[-10,1,0],0x8a6a45); pipe([-10,1,0],[-8.4,2.4,0],0x8a6a45);
+ pipe([-6.2,-.4,0],[-10,-.4,0],0x2f86c5); pipe([-10,-.4,0],[-10,.6,0],0x2f86c5);
+
+ /* moving wire and paper sheet: striped textures */
+ const stripes=(base,line,repeat)=>{ const c=document.createElement("canvas"); c.width=c.height=64; const k=c.getContext("2d"); k.fillStyle=base; k.fillRect(0,0,64,64); k.fillStyle=line; k.fillRect(0,0,8,64);
+  const t=new T.CanvasTexture(c); t.wrapS=T.RepeatWrapping; t.repeat.x=repeat; return t; };
+ const wireTex=stripes("#5a1a24","#ff8b95",10), paperTex=stripes("#f2eee6","#cfc6b8",24);
+ mesh(box(4.6,.06,3),0xffffff,parts.form,-3.5,1.97,0,{map:wireTex});
+ mesh(box(4.6,.06,3),0x5a1a24,parts.form,-3.5,1.12);
+ mesh(box(15.4,.04,2.8),0xffffff,scene,1.8,2.02,0,{map:paperTex});
+
+ /* water drops and fibres (decorative) */
+ for(let i=0;i<40;i++) drops.push({m:mesh(new T.SphereGeometry(.06,8,8),0x7cc7ff,scene,-5.5+(i%10)*.35*(i%3?1:.6),1,(i*.73%2.6)-1.3),ph:i*.137%1});
+ for(let i=0;i<14;i++) fibres.push({m:mesh(box(.28,.05,.05),0xe8c88f,scene,0,0),ph:i/14});
+
+ /* camera: drag to rotate, wheel or pinch to zoom */
+ let az, el, dist;
+ const aim=()=>{ cam.position.set(-1+dist*Math.cos(el)*Math.sin(az), 1.5+dist*Math.sin(el), dist*Math.cos(el)*Math.cos(az)); cam.lookAt(-1,1.5,0); };
+ const home=()=>{ az=.35; el=.35; dist=Math.max(22,36/(stage.clientWidth/stage.clientHeight)); aim(); };
+ const resize=()=>{ const w=stage.clientWidth,h=stage.clientHeight; if(!w||!h) return; renderer.setSize(w,h); cam.aspect=w/h; cam.updateProjectionMatrix(); };
+ const zoom=k=>{ dist=Math.min(90,Math.max(8,dist*k)); aim(); };
+ resize(); home(); addEventListener("resize",resize); $("home3").addEventListener("click",home);
+ const dom=renderer.domElement, pts=new Map(); let moved=0;
+ const gap=()=>{ const [a,b]=[...pts.values()]; return Math.hypot(a.x-b.x,a.y-b.y); };
+ dom.addEventListener("pointerdown",e=>{ if(!pts.size) moved=0; else moved=99; pts.set(e.pointerId,{x:e.clientX,y:e.clientY}); dom.setPointerCapture(e.pointerId); });
+ dom.addEventListener("pointermove",e=>{ const p=pts.get(e.pointerId); if(!p) return; const dx=e.clientX-p.x, dy=e.clientY-p.y; moved+=Math.abs(dx)+Math.abs(dy);
+  const old=pts.size===2?gap():0; p.x=e.clientX; p.y=e.clientY;
+  if(pts.size===2){ const now=gap(); if(now) zoom(old/now); } else { az-=dx*.008; el=Math.min(1.4,Math.max(.02,el+dy*.008)); aim(); } });
+ dom.addEventListener("wheel",e=>{ e.preventDefault(); zoom(Math.exp(e.deltaY*.001)); },{passive:false});
+ const ray=new T.Raycaster();
+ const up=e=>{ pts.delete(e.pointerId); if(e.type!=="pointerup"||moved>6) return;
+  const r=dom.getBoundingClientRect(); ray.setFromCamera(new T.Vector2((e.clientX-r.left)/r.width*2-1, 1-(e.clientY-r.top)/r.height*2),cam);
+  const hit=ray.intersectObjects(Object.values(parts),true)[0]; if(!hit) return;
+  let o=hit.object; while(!o.userData.id) o=o.parent; select(o.userData.id); };
+ dom.addEventListener("pointerup",up); dom.addEventListener("pointercancel",up);
+ if(chosen) select(chosen);
+
+ (function loop(){
+  requestAnimationFrame(loop);
+  if(!$("v-3d").classList.contains("on")) return;
+  $("play3").classList.toggle("on",playing); $("pause3").classList.toggle("on",!playing);
+  rolls.forEach(o=>o.o.rotation.z=-o.dir*time*1.6/o.r);
+  wireTex.offset.x=paperTex.offset.x=-time*.8;
+  drops.forEach(d=>{ const u=(time*.9+d.ph)%1; d.m.position.y=1.9-2*u*u; });
+  fibres.forEach(f=>{ const u=(time*.2+f.ph)%1; f.m.position.set(-11.8+3.4*u, u<.53?1.05:1+(u-.53)*3, .2); f.m.rotation.z=f.ph*9+time*2; });
+  renderer.render(scene,cam);
+ })();
+}
+document.querySelector('[data-view="v-3d"]').addEventListener("click",()=>{ if(!ready) init(); else dispatchEvent(new Event("resize")); });
+})();
+</script>
+</body>
+</html>
